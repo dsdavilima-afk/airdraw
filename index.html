@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AIRDRAW — desenhe no ar com a mão</title>
+  <style>
+    html, body { height: 100%; margin: 0; background: #0b0f17; color: #e6edf3; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Noto Sans, Arial, "Apple Color Emoji", "Segoe UI Emoji"; }
+    .wrap { position: relative; width: 100%; max-width: 1100px; margin: 0 auto; padding: 12px; }
+    .stage { position: relative; width: 100%; aspect-ratio: 16/9; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 35px rgba(0,0,0,.5), inset 0 0 0 1px rgba(255,255,255,.06); }
+    video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); filter: saturate(1.05) contrast(1.05) brightness(1.05); }
+    canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+    .hud { position: absolute; left: 12px; top: 12px; display: flex; gap: 8px; align-items: center; background: rgba(8,12,20,.5); border: 1px solid rgba(255,255,255,.08); padding: 10px 12px; border-radius: 14px; backdrop-filter: blur(8px); }
+    .dot { width: 10px; height: 10px; border-radius: 999px; background: #ef4444; box-shadow: 0 0 0 2px rgba(0,0,0,.35) inset; }
+    .dot.on { background: #22c55e; }
+    .chip { font-size: 13px; line-height: 1; padding: 7px 10px; border-radius: 999px; border: 1px solid rgba(255,255,255,.1); background: rgba(255,255,255,.06); }
+    .title { position: absolute; right: 12px; top: 12px; font-weight: 700; letter-spacing: 0.06em; background: linear-gradient(90deg,#86efac,#93c5fd,#c4b5fd); -webkit-background-clip: text; background-clip: text; color: transparent; text-shadow: 0 0 24px rgba(147,197,253,.25); }
+    .help { position: absolute; left: 12px; bottom: 12px; max-width: min(560px, 90%); font-size: 14px; line-height: 1.4; color: #c8d3e0; background: rgba(8,12,20,.5); border: 1px solid rgba(255,255,255,.08); padding: 10px 12px; border-radius: 14px; backdrop-filter: blur(8px); }
+    .toolbar { display:flex; gap:8px; flex-wrap: wrap; align-items:center; justify-content: space-between; margin: 10px auto 6px; }
+    .toolbar .left { display:flex; gap:8px; align-items:center; }
+    .btn { background: #121826; color:#e6edf3; border:1px solid rgba(255,255,255,.1); border-radius: 12px; padding: 10px 12px; cursor:pointer; transition:.2s ease; }
+    .btn:hover { transform: translateY(-1px); box-shadow: 0 8px 22px rgba(0,0,0,.35); }
+    .swatch { width: 24px; height: 24px; border-radius: 8px; border:1px solid rgba(255,255,255,.2); cursor:pointer; }
+    .range { appearance: none; height: 6px; border-radius:999px; background: rgba(255,255,255,.12); outline:none; }
+    .range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #93c5fd; border:2px solid #e6edf3; }
+    .credit { text-align:center; opacity:.65; font-size:12px; margin-top: 4px; }
+  </style>
+  <!-- MediaPipe Hands (CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+</head>
+<body>
+  <div class="wrap">
+    <div class="toolbar">
+      <div class="left">
+        <button id="btnStart" class="btn">▶️ Iniciar câmera</button>
+        <button id="btnClear" class="btn">🧹 Limpar desenho</button>
+        <label class="btn">Espessura <input id="width" class="range" type="range" min="2" max="24" value="6" /></label>
+        <div id="colors" style="display:flex;gap:6px;align-items:center">
+          <div class="swatch" data-color="#ffffff" style="background:#ffffff"></div>
+          <div class="swatch" data-color="#86efac" style="background:#86efac"></div>
+          <div class="swatch" data-color="#93c5fd" style="background:#93c5fd"></div>
+          <div class="swatch" data-color="#c4b5fd" style="background:#c4b5fd"></div>
+          <div class="swatch" data-color="#fb7185" style="background:#fb7185"></div>
+          <input id="colorPicker" type="color" value="#93c5fd" class="swatch" style="padding:0;border:none" />
+        </div>
+      </div>
+      <div class="left">
+        <button id="btnSave" class="btn">💾 Baixar PNG</button>
+      </div>
+    </div>
+
+    <div class="stage" id="stage">
+      <video id="video" playsinline></video>
+      <canvas id="overlay"></canvas>
+      <canvas id="paint"></canvas>
+      <div class="hud">
+        <div class="dot" id="dotDraw"></div>
+        <div class="chip" id="chipMode">Modo: Livre</div>
+        <div class="chip" id="chipHint">Gesto: pinça = desenhar • abrir/fechar rápido = Linha Reta ON/OFF</div>
+      </div>
+      <div class="title">AIRDRAW</div>
+      <div class="help">
+        ⚠️ Permita o acesso à câmera para usar.<br>
+        ✍️ Junte o polegar + indicador (pinça) para desenhar.<br>
+        📏 Abra e feche a mão rapidamente uma vez para alternar o modo Linha Reta.<br>
+        💡 Dica: mantenha a mão a ~40–70cm da câmera e boa luz.
+      </div>
+    </div>
+    <div class="credit">Feito para você — funciona no Chrome/Edge/Firefox modernos em desktop.</div>
+  </div>
+
+<script>
+(function(){
+  const video = document.getElementById('video');
+  const overlay = document.getElementById('overlay');
+  const paint = document.getElementById('paint');
+  const stage = document.getElementById('stage');
+  const dotDraw = document.getElementById('dotDraw');
+  const chipMode = document.getElementById('chipMode');
+
+  const btnStart = document.getElementById('btnStart');
+  const btnClear = document.getElementById('btnClear');
+  const btnSave = document.getElementById('btnSave');
+  const widthInput = document.getElementById('width');
+  const colorPicker = document.getElementById('colorPicker');
+
+  let drawColor = colorPicker.value;
+  let drawWidth = Number(widthInput.value);
+  let drawing = false;            // true quando pinça ativa
+  let straightMode = false;       // alternado pelo gesto abrir/fechar rápido
+  let lastPoint = null;           // último ponto da caneta (x,y)
+  let anchorPoint = null;         // ponto inicial da linha reta
+
+  function resizeCanvases(){
+    const rect = stage.getBoundingClientRect();
+    [overlay, paint].forEach(c=>{ c.width = rect.width; c.height = rect.height; });
+  }
+  window.addEventListener('resize', resizeCanvases);
+  resizeCanvases();
+
+  // UI events
+  document.getElementById('colors').addEventListener('click', (e)=>{
+    const c = e.target?.dataset?.color; if(c){ drawColor = c; colorPicker.value = c; }
+  });
+  colorPicker.addEventListener('change', ()=> drawColor = colorPicker.value);
+  widthInput.addEventListener('input', ()=> drawWidth = Number(widthInput.value));
+  btnClear.addEventListener('click', ()=>{
+    const ctx = paint.getContext('2d');
+    ctx.clearRect(0,0,paint.width, paint.height);
+  });
+  btnSave.addEventListener('click', ()=>{
+    // exporta apenas o desenho sobre um fundo transparente
+    const link = document.createElement('a');
+    link.download = `airdraw-${Date.now()}.png`;
+    link.href = paint.toDataURL('image/png');
+    link.click();
+  });
+
+  // Helpers de geometria
+  const V = (lm, i) => lm[i];
+  const dist = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
+
+  // Normaliza um ponto [0..1] de landmarks para px no canvas (espelhado)
+  function toCanvas(p){
+    return {
+      x: overlay.width * (1 - p.x), // espelhar para combinar com <video>
+      y: overlay.height * p.y
+    };
+  }
+
+  // Métrica de abertura da mão: média da distância (tip->punho) / largura da palma
+  function handOpenness(lm){
+    const wrist = V(lm,0);
+    const tips = [8,12,16,20].map(i=>V(lm,i));
+    const palmW = dist(V(lm,5), V(lm,17)) + 1e-6; // índice_mcp a mindinho_mcp
+    const avg = tips.reduce((s,t)=> s + dist(t, wrist), 0) / tips.length;
+    return avg / palmW; // ~1.2+ aberto, ~0.8 fechado (ajustável)
+  }
+
+  // Pinça: distância polegar(4) a indicador(8) relativa à largura da palma
+  function pinchStrength(lm){
+    const palmW = dist(V(lm,5), V(lm,17)) + 1e-6;
+    const d = dist(V(lm,4), V(lm,8));
+    return d / palmW; // < ~0.22 = pinça
+  }
+
+  // Detector de abrir/fechar rápido (toggle)
+  let lastOpenness = null;
+  let lastStateChangeAt = 0;
+  let recentlyDipped = false; // ficou fechado recentemente
+
+  function updateToggleFromOpenness(metric){
+    const now = performance.now();
+    const open = metric > 1.15;    // aberto
+    const closed = metric < 0.85;  // fechado
+
+    if(lastOpenness === null){ lastOpenness = metric; return; }
+
+    // Detecta passagem por "fechado" rápida
+    if(closed){
+      // marca que teve fecho recente
+      if(!recentlyDipped){ recentlyDipped = true; lastStateChangeAt = now; }
+    }
+
+    // Se após um fecho recente abrir de novo rápido -> toggle modo
+    if(recentlyDipped && open && (now - lastStateChangeAt) < 450){
+      straightMode = !straightMode;
+      chipMode.textContent = `Modo: ${straightMode ? 'Linha Reta' : 'Livre'}`;
+      recentlyDipped = false; // consome o evento
+    }
+
+    // expira o "dip" se demorou demais
+    if(recentlyDipped && (now - lastStateChangeAt) > 600){ recentlyDipped = false; }
+
+    lastOpenness = metric;
+  }
+
+  // Desenho
+  function drawLineSegment(ctx, a, b){
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = drawColor;
+    ctx.lineWidth = drawWidth;
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+
+  // Previsualização da linha reta enquanto segura a pinça
+  function previewStraight(ctx, from, to){
+    const ctxO = overlay.getContext('2d');
+    ctxO.clearRect(0,0,overlay.width, overlay.height);
+    ctxO.lineWidth = Math.max(1, drawWidth-1);
+    ctxO.setLineDash([10,8]);
+    ctxO.strokeStyle = '#93c5fd';
+    ctxO.beginPath();
+    ctxO.moveTo(from.x, from.y);
+    ctxO.lineTo(to.x, to.y);
+    ctxO.stroke();
+    ctxO.setLineDash([]);
+  }
+
+  // MediaPipe Hands setup
+  const hands = new Hands({locateFile: (file)=> `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+  hands.setOptions({
+    maxNumHands: 1,
+    modelComplexity: 1,
+    minDetectionConfidence: 0.6,
+    minTrackingConfidence: 0.6
+  });
+
+  hands.onResults(onResults);
+
+  let camera = null;
+  btnStart.addEventListener('click', async ()=>{
+    if(camera){ return; }
+    try{
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: {ideal: 1280}, height:{ideal:720} }, audio:false });
+      video.srcObject = stream;
+      await video.play();
+
+      camera = new Camera(video, {
+        onFrame: async () => { await hands.send({image: video}); },
+        width: 1280, height: 720
+      });
+      camera.start();
+      btnStart.textContent = '✅ Câmera ativa';
+      btnStart.disabled = true;
+    }catch(err){
+      alert('Não foi possível acessar a câmera. Verifique as permissões do navegador.\n' + err);
+    }
+  });
+
+  function onResults(results){
+    const ctxPaint = paint.getContext('2d');
+    const ctxOverlay = overlay.getContext('2d');
+    ctxOverlay.clearRect(0,0,overlay.width, overlay.height);
+
+    if(!results.multiHandLandmarks || !results.multiHandLandmarks.length){
+      drawing = false; dotDraw.classList.remove('on'); lastPoint = null; anchorPoint = null; return;
+    }
+    const lm = results.multiHandLandmarks[0];
+
+    // Atualiza detector de toggle de linha reta
+    const openMetric = handOpenness(lm);
+    updateToggleFromOpenness(openMetric);
+
+    // Pinça controla "caneta down"
+    const pinch = pinchStrength(lm);
+    const isPinching = pinch < 0.22; // threshold principal
+
+    // Ponta da caneta = indicador TIP (8)
+    const tip = toCanvas(lm[8]);
+
+    if(isPinching && !drawing){
+      drawing = true; dotDraw.classList.add('on');
+      lastPoint = tip; anchorPoint = tip; // início do traço
+    }
+    else if(!isPinching && drawing){
+      // finaliza traço
+      if(straightMode && anchorPoint){ drawLineSegment(ctxPaint, anchorPoint, tip); }
+      drawing = false; dotDraw.classList.remove('on'); lastPoint = null; anchorPoint = null;
+      ctxOverlay.clearRect(0,0,overlay.width, overlay.height);
+    }
+
+    // Enquanto desenha
+    if(drawing){
+      if(straightMode){
+        // só pré-visualiza enquanto segura a pinça; ao soltar, grava a linha final
+        previewStraight(ctxOverlay, anchorPoint || tip, tip);
+      } else {
+        if(lastPoint){ drawLineSegment(ctxPaint, lastPoint, tip); }
+        lastPoint = tip;
+      }
+    }
+
+    // (Opcional) desenha um pequeno cursor no dedo
+    ctxOverlay.fillStyle = drawing ? '#22c55e' : '#93c5fd';
+    ctxOverlay.beginPath();
+    ctxOverlay.arc(tip.x, tip.y, 6, 0, Math.PI*2);
+    ctxOverlay.fill();
+  }
+})();
+</script>
+</body>
+</html>
